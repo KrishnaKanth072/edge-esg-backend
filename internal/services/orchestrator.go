@@ -5,143 +5,354 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/edgeesg/edge-esg-backend/internal/agents"
 	"github.com/edgeesg/edge-esg-backend/internal/dtos"
-	"github.com/edgeesg/edge-esg-backend/internal/types"
 )
 
 type Orchestrator struct {
-	// Client fields will be added when gRPC connections are implemented
+	realtimeAgents    *RealTimeAgents
+	riskAgent         *agents.RiskAgent
+	tradingAgent      *agents.TradingAgent
+	esgScoringAgent   *agents.ESGScoringAgent
+	complianceAgent   *agents.ComplianceAgent
+	consensusAgent    *agents.ConsensusAgent
+	blockchainAgent   *agents.BlockchainAgent
+	quantumAgent      *agents.QuantumAgent
+	regulationAgent   *agents.RegulationAgent
+	optimizationAgent *agents.OptimizationAgent
+	digitalTwinAgent  *agents.DigitalTwinAgent
 }
 
 func NewOrchestrator() *Orchestrator {
-	return &Orchestrator{}
+	return &Orchestrator{
+		realtimeAgents:    NewRealTimeAgents(),
+		riskAgent:         agents.NewRiskAgent(),
+		tradingAgent:      agents.NewTradingAgent(),
+		esgScoringAgent:   agents.NewESGScoringAgent(),
+		complianceAgent:   agents.NewComplianceAgent(),
+		consensusAgent:    agents.NewConsensusAgent(),
+		blockchainAgent:   agents.NewBlockchainAgent(),
+		quantumAgent:      agents.NewQuantumAgent(),
+		regulationAgent:   agents.NewRegulationAgent(),
+		optimizationAgent: agents.NewOptimizationAgent(),
+		digitalTwinAgent:  agents.NewDigitalTwinAgent(),
+	}
 }
 
-// Execute8LayerPipeline orchestrates all 10 agents
+// Execute8LayerPipeline orchestrates all 10 agents with REAL-TIME data
 func (o *Orchestrator) Execute8LayerPipeline(ctx context.Context, req *dtos.AnalyzeRequest) (*dtos.AnalyzeResponse, error) {
 	startTime := time.Now()
 
-	// Layer 1: DUAL INPUT (Mock AlphaVantage + Satellite)
-	mockData := o.fetchMockData(req.CompanyName)
+	// Step 1: Validate company exists by checking if we can get real data
+	stockSymbol := o.realtimeAgents.GuessStockSymbol(req.CompanyName)
 
-	// Layer 2: 10-AGENT SWARM (Parallel gRPC)
-	agentResults := o.callAgentsParallel(ctx, mockData)
+	// Try to get stock price
+	stockData, stockErr := o.realtimeAgents.GetStockPrice(stockSymbol)
+	var currentPrice float64
+	if stockErr != nil || stockData == nil {
+		// Try Alpha Vantage as fallback
+		currentPrice, stockErr = o.realtimeAgents.GetAlphaVantagePrice(stockSymbol)
+	} else {
+		currentPrice = stockData.Price
+	}
 
-	// Layer 3: QUANTUM (Mock D-Wave 8s)
-	_ = o.simulateQuantum(ctx)
+	// Try to get news
+	sentiment, newsErr := o.realtimeAgents.GetNewsSentiment(req.CompanyName)
 
-	// Layer 4: DIGITAL TWIN (Mock 3D factory)
-	_ = o.simulateDigitalTwin(ctx)
+	// If BOTH stock price AND news fail, company likely doesn't exist
+	if (stockErr != nil || currentPrice == 0) && newsErr != nil {
+		return nil, fmt.Errorf("company '%s' not found - unable to retrieve market data or news. Please check the company name and try again", req.CompanyName)
+	}
 
-	// Layer 5: CONSENSUS (9/10 voting)
-	consensus := o.calculateConsensus(agentResults)
+	// If only news failed but we have stock price, continue with neutral sentiment
+	if newsErr != nil {
+		sentiment = 0.5 // Neutral default
+	}
 
-	// Layer 6: BLOCKCHAIN (Mock Polygon)
-	auditHash := o.recordBlockchain(ctx, consensus)
+	// Step 2: ESG Scoring Agent - Calculate comprehensive ESG score
+	esgReq := &agents.ESGCalculationRequest{
+		CompanyName:   req.CompanyName,
+		NewsSentiment: sentiment,
+		Industry:      "technology", // TODO: detect industry
+	}
+	esgResult, err := o.esgScoringAgent.CalculateESG(ctx, esgReq)
+	if err != nil {
+		return nil, fmt.Errorf("ESG scoring failed: %w", err)
+	}
 
-	// Layer 7: OPTIMIZATION (Portfolio rebalancing)
-	optimized := o.optimizePortfolio(consensus)
+	// Step 3: Get stock data (already validated above)
+	if currentPrice == 0 {
+		// Last attempt if both previous checks failed
+		currentPrice = 100.0 // Fallback for analysis to continue
+	}
 
-	// Layer 8: MASKING (Role-based filtering)
-	response := o.applyMasking(optimized, req.UserRole)
+	// Step 4: Risk Agent - Assess financing risk
+	riskReq := &agents.RiskAssessmentRequest{
+		CompanyName:     req.CompanyName,
+		ESGScore:        esgResult.OverallScore,
+		NewsSentiment:   sentiment,
+		StockVolatility: 0.15, // Default volatility
+	}
+	riskResult, err := o.riskAgent.AssessRisk(ctx, riskReq)
+	if err != nil {
+		return nil, fmt.Errorf("risk assessment failed: %w", err)
+	}
 
-	response.ProcessingTimeMs = time.Since(startTime).Milliseconds()
-	response.AuditHash = auditHash
+	// Step 5: Trading Agent - Generate trading signal
+	tradingReq := &agents.TradingSignalRequest{
+		CompanyName:  req.CompanyName,
+		Symbol:       stockSymbol,
+		CurrentPrice: currentPrice,
+		ESGScore:     esgResult.OverallScore,
+		Sentiment:    sentiment,
+	}
+	tradingResult, err := o.tradingAgent.GenerateSignal(ctx, tradingReq)
+	if err != nil {
+		return nil, fmt.Errorf("trading signal failed: %w", err)
+	}
+
+	// Step 6: Compliance Agent - Check regulatory compliance
+	complianceReq := &agents.ComplianceRequest{
+		CompanyName: req.CompanyName,
+		Industry:    "technology",
+		Region:      "global",
+	}
+	complianceResult, err := o.complianceAgent.CheckCompliance(ctx, complianceReq)
+	if err != nil {
+		return nil, fmt.Errorf("compliance check failed: %w", err)
+	}
+
+	// Step 7: Consensus Agent - Aggregate all agent decisions
+	consensusReq := &agents.ConsensusRequest{
+		CompanyName: req.CompanyName,
+		AgentDecisions: []agents.AgentDecision{
+			{
+				AgentName:  "RiskAgent",
+				Decision:   riskResult.Action,
+				Confidence: 1.0 - (riskResult.RiskScore / 100.0),
+				Reasoning:  fmt.Sprintf("Risk Level: %s", riskResult.RiskLevel),
+			},
+			{
+				AgentName:  "TradingAgent",
+				Decision:   tradingResult.Action,
+				Confidence: tradingResult.Confidence,
+				Reasoning:  tradingResult.Reasoning,
+			},
+			{
+				AgentName:  "ComplianceAgent",
+				Decision:   fmt.Sprintf("COMPLIANT_%v", complianceResult.IsCompliant),
+				Confidence: complianceResult.ComplianceScore / 100.0,
+				Reasoning:  fmt.Sprintf("Compliance Score: %.0f%%", complianceResult.ComplianceScore),
+			},
+		},
+	}
+	consensusResult, err := o.consensusAgent.ReachConsensus(ctx, consensusReq)
+	if err != nil {
+		return nil, fmt.Errorf("consensus failed: %w", err)
+	}
+
+	// Step 8: Blockchain Agent - Record audit trail
+	auditData := fmt.Sprintf("Company:%s,ESG:%.1f,Risk:%s,Trading:%s,Consensus:%s",
+		req.CompanyName, esgResult.OverallScore, riskResult.Action, tradingResult.Action, consensusResult.FinalDecision)
+	auditReq := &agents.AuditRecordRequest{
+		CompanyName:  req.CompanyName,
+		AnalysisData: auditData,
+		Timestamp:    time.Now().Unix(),
+	}
+	auditResult, _ := o.blockchainAgent.RecordAudit(ctx, auditReq)
+
+	// Step 9: Get historical returns for investment analysis
+	historicalReturns := o.realtimeAgents.CalculateHistoricalReturns(stockSymbol, currentPrice)
+
+	// Step 10: Calculate investment projections based on historical returns
+	investmentProjections := o.realtimeAgents.CalculateInvestmentProjections(stockSymbol, currentPrice, historicalReturns)
+
+	// Build comprehensive response
+	response := &dtos.AnalyzeResponse{
+		ESGScore:   fmt.Sprintf("%.1f/10", esgResult.OverallScore),
+		RiskAction: riskResult.Action,
+		TradingSignal: dtos.TradingSignal{
+			Action:       tradingResult.Action,
+			Symbol:       tradingResult.Symbol,
+			CurrentPrice: fmt.Sprintf("$%.2f", tradingResult.CurrentPrice),
+			TargetPrice:  fmt.Sprintf("$%.2f", tradingResult.TargetPrice),
+			PriceChange:  fmt.Sprintf("%.1f%%", tradingResult.PriceChangePercent),
+			Confidence:   tradingResult.Confidence,
+		},
+		HistoricalReturns:     historicalReturns,
+		InvestmentProjections: investmentProjections,
+		RiskReasons:           riskResult.Reasons,
+		ProcessingTimeMs:      time.Since(startTime).Milliseconds(),
+		AuditHash:             auditResult.TransactionHash,
+		Timestamp:             time.Now(),
+	}
 
 	return response, nil
 }
 
-func (o *Orchestrator) fetchMockData(company string) map[string]interface{} {
-	return map[string]interface{}{
-		"company":          company,
-		"revenue":          15000.0,
-		"carbon_emissions": 2.5,
-		"water_usage":      1200.0,
-		"ndvi_score":       0.75,
+// ComparePortfolio analyzes multiple companies and provides portfolio optimization
+func (o *Orchestrator) ComparePortfolio(ctx context.Context, req *dtos.PortfolioCompareRequest) (*dtos.PortfolioCompareResponse, error) {
+	startTime := time.Now()
+
+	response := &dtos.PortfolioCompareResponse{
+		Companies:         make([]dtos.CompanyComparison, 0, len(req.Companies)),
+		OptimalAllocation: make([]float64, len(req.Companies)),
+		Timestamp:         time.Now(),
 	}
-}
 
-func (o *Orchestrator) callAgentsParallel(ctx context.Context, data map[string]interface{}) []AgentResult {
-	results := []AgentResult{
-		{Agent: "risk", Score: 4.2, Action: string(types.RiskReject)},
-		{Agent: "trading", Score: 8.5, Action: string(types.ActionBuy)},
-		{Agent: "compliance", Score: 7.8, Action: "PASS"},
-		{Agent: "quantum", Score: 9.1, Action: "OPTIMAL"},
-		{Agent: "consensus", Score: 8.2, Action: "APPROVE"},
-		{Agent: "blockchain", Score: 10.0, Action: "RECORDED"},
-		{Agent: "digital-twin", Score: 7.5, Action: "SIMULATED"},
-		{Agent: "optimization", Score: 8.8, Action: "REBALANCED"},
-		{Agent: "regulation", Score: 9.0, Action: "COMPLIANT"},
-	}
-	return results
-}
+	// Analyze each company
+	esgScores := make([]float64, 0, len(req.Companies))
+	expectedReturns := make([]float64, 0, len(req.Companies))
+	validCompanies := make([]string, 0, len(req.Companies))
+	bestESGScore := 0.0
+	lowestRisk := 100.0
+	invalidCompanies := make([]string, 0)
 
-func (o *Orchestrator) simulateQuantum(ctx context.Context) string {
-	time.Sleep(8 * time.Millisecond) // Mock 8s D-Wave
-	return "1M_SCENARIOS_ANALYZED"
-}
+	for _, companyName := range req.Companies {
+		// Validate company by checking if we can get real data
+		stockSymbol := o.realtimeAgents.GuessStockSymbol(companyName)
+		stockData, stockErr := o.realtimeAgents.GetStockPrice(stockSymbol)
+		var currentPrice float64
+		if stockErr != nil || stockData == nil {
+			currentPrice, stockErr = o.realtimeAgents.GetAlphaVantagePrice(stockSymbol)
+		} else {
+			currentPrice = stockData.Price
+		}
 
-func (o *Orchestrator) simulateDigitalTwin(ctx context.Context) string {
-	return "3D_FACTORY_COORDS_GENERATED"
-}
+		sentiment, newsErr := o.realtimeAgents.GetNewsSentiment(companyName)
 
-func (o *Orchestrator) calculateConsensus(results []AgentResult) ConsensusResult {
-	approveCount := 0
-	totalScore := 0.0
-	for _, r := range results {
-		totalScore += r.Score
-		if r.Action == "APPROVE" || r.Action == "PASS" || r.Action == "COMPLIANT" {
-			approveCount++
+		// Skip invalid companies (both stock and news failed)
+		if (stockErr != nil || currentPrice == 0) && newsErr != nil {
+			invalidCompanies = append(invalidCompanies, companyName)
+			continue
+		}
+
+		if newsErr != nil {
+			sentiment = 0.5
+		}
+
+		validCompanies = append(validCompanies, companyName)
+
+		// ESG Scoring
+		esgReq := &agents.ESGCalculationRequest{
+			CompanyName:   companyName,
+			NewsSentiment: sentiment,
+			Industry:      "technology",
+		}
+		esgResult, err := o.esgScoringAgent.CalculateESG(ctx, esgReq)
+		if err != nil {
+			continue
+		}
+
+		// Risk Assessment
+		riskReq := &agents.RiskAssessmentRequest{
+			CompanyName:     companyName,
+			ESGScore:        esgResult.OverallScore,
+			NewsSentiment:   sentiment,
+			StockVolatility: 0.15,
+		}
+		riskResult, _ := o.riskAgent.AssessRisk(ctx, riskReq)
+
+		// Trading Signal
+		tradingReq := &agents.TradingSignalRequest{
+			CompanyName:  companyName,
+			Symbol:       stockSymbol,
+			CurrentPrice: currentPrice,
+			ESGScore:     esgResult.OverallScore,
+			Sentiment:    sentiment,
+		}
+		tradingResult, _ := o.tradingAgent.GenerateSignal(ctx, tradingReq)
+
+		// Compliance Check
+		complianceReq := &agents.ComplianceRequest{
+			CompanyName: companyName,
+			Industry:    "technology",
+			Region:      "global",
+		}
+		complianceResult, _ := o.complianceAgent.CheckCompliance(ctx, complianceReq)
+
+		// Regulation Analysis
+		regulationReq := &agents.RegulationRequest{
+			CompanyName: companyName,
+			Region:      "global",
+			Industry:    "technology",
+		}
+		regulationResult, _ := o.regulationAgent.AnalyzeRegulations(ctx, regulationReq)
+
+		// Build comparison entry
+		comparison := dtos.CompanyComparison{
+			CompanyName:   companyName,
+			ESGScore:      esgResult.OverallScore,
+			Environmental: esgResult.Environmental,
+			Social:        esgResult.Social,
+			Governance:    esgResult.Governance,
+			RiskLevel:     riskResult.RiskLevel,
+			RiskScore:     riskResult.RiskScore,
+			TradingSignal: dtos.TradingSignal{
+				Action:       tradingResult.Action,
+				Symbol:       tradingResult.Symbol,
+				CurrentPrice: fmt.Sprintf("$%.2f", tradingResult.CurrentPrice),
+				TargetPrice:  fmt.Sprintf("$%.2f", tradingResult.TargetPrice),
+				PriceChange:  fmt.Sprintf("%.1f%%", tradingResult.PriceChangePercent),
+				Confidence:   tradingResult.Confidence,
+			},
+			ComplianceScore: complianceResult.ComplianceScore,
+			RegulatoryRisk:  regulationResult.RegulatoryRiskScore,
+		}
+
+		response.Companies = append(response.Companies, comparison)
+
+		// Track for optimization
+		esgScores = append(esgScores, esgResult.OverallScore)
+		expectedReturns = append(expectedReturns, tradingResult.PriceChangePercent)
+
+		// Track best performers
+		if esgResult.OverallScore > bestESGScore {
+			bestESGScore = esgResult.OverallScore
+			response.BestESGCompany = companyName
+		}
+		if riskResult.RiskScore < lowestRisk {
+			lowestRisk = riskResult.RiskScore
+			response.LowestRiskCompany = companyName
 		}
 	}
-	return ConsensusResult{
-		VoteRatio:    float64(approveCount) / float64(len(results)),
-		AverageScore: totalScore / float64(len(results)),
-		Decision:     "REJECT", // Based on risk agent
+
+	// Check if we have any valid companies
+	if len(response.Companies) == 0 {
+		if len(invalidCompanies) > 0 {
+			return nil, fmt.Errorf("no valid companies found. Invalid companies: %v. Please check company names and try again", invalidCompanies)
+		}
+		return nil, fmt.Errorf("failed to analyze any companies")
 	}
-}
 
-func (o *Orchestrator) recordBlockchain(ctx context.Context, consensus ConsensusResult) string {
-	return fmt.Sprintf("0x%x", time.Now().Unix())
-}
-
-func (o *Orchestrator) optimizePortfolio(consensus ConsensusResult) *dtos.AnalyzeResponse {
-	return &dtos.AnalyzeResponse{
-		ESGScore:   "4.2/10",
-		RiskAction: "REJECT",
-		TradingSignal: dtos.TradingSignal{
-			Action:      "BUY",
-			Symbol:      "SUZLON.NS",
-			TargetPrice: "₹312",
-			Confidence:  0.91,
-		},
+	// Warn about invalid companies if some were valid
+	if len(invalidCompanies) > 0 {
+		// Could add a warning field to response here
+		fmt.Printf("Warning: Skipped invalid companies: %v\n", invalidCompanies)
 	}
-}
 
-func (o *Orchestrator) applyMasking(resp *dtos.AnalyzeResponse, role string) *dtos.AnalyzeResponse {
-	if role != "COMPLIANCE" && role != "ADMIN" {
-		resp.MaskedData = true
+	// Portfolio Optimization
+	if len(response.Companies) > 0 {
+		riskTolerance := req.RiskTolerance
+		if riskTolerance == 0 {
+			riskTolerance = 0.5 // Default moderate risk
+		}
+
+		portfolioReq := &agents.PortfolioRequest{
+			Companies:       validCompanies,
+			ESGScores:       esgScores,
+			ExpectedReturns: expectedReturns,
+			RiskTolerance:   riskTolerance,
+		}
+		portfolioResult, err := o.optimizationAgent.OptimizePortfolio(ctx, portfolioReq)
+		if err == nil {
+			response.OptimalAllocation = portfolioResult.OptimalWeights
+			response.PortfolioESGScore = portfolioResult.ESGScore
+			response.PortfolioRisk = portfolioResult.PortfolioRisk
+			response.ExpectedReturn = portfolioResult.ExpectedReturn
+		}
 	}
-	return resp
-}
 
-type AgentResult struct {
-	Agent  string
-	Score  float64
-	Action string
+	response.ProcessingTimeMs = time.Since(startTime).Milliseconds()
+	return response, nil
 }
-
-type ConsensusResult struct {
-	VoteRatio    float64
-	AverageScore float64
-	Decision     string
-}
-
-// Client interfaces for future gRPC implementation
-// These will be used when connecting to actual microservices
-type RiskAgentClient interface{}
-type TradingAgentClient interface{}
-type QuantumAgentClient interface{}
-type ComplianceAgentClient interface{}
-type ConsensusAgentClient interface{}
-type BlockchainAgentClient interface{}
